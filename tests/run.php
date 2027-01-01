@@ -1,0 +1,89 @@
+<?php
+
+/**
+ * Checks the calendar code without Joomla. Run with: php tests/run.php
+ *
+ * @copyright  (C) 2027 Damien André
+ * @license    GNU General Public License version 3 or later; see LICENSE
+ */
+
+use DamienAndre\Module\IcalMonth\Site\Calendar\MonthGrid;
+use DamienAndre\Module\IcalMonth\Site\Ical\Feed;
+use DamienAndre\Module\IcalMonth\Site\Ical\Recurrence;
+
+define('_JEXEC', 1);
+
+require __DIR__ . '/../src/Ical/Recurrence.php';
+require __DIR__ . '/../src/Ical/Feed.php';
+require __DIR__ . '/../src/Calendar/MonthGrid.php';
+
+$tz       = new DateTimeZone('Europe/Brussels');
+$at       = static fn (string $text): DateTimeImmutable => new DateTimeImmutable($text, $tz);
+$failures = 0;
+
+$same = static function (string $what, mixed $expected, mixed $actual) use (&$failures): void {
+    $ok = $expected === $actual;
+    $failures += $ok ? 0 : 1;
+    echo $ok ? 'ok    ' : 'FAIL  ', $what, "\n";
+
+    if (!$ok) {
+        echo '  expected ', json_encode($expected), "\n  actual   ", json_encode($actual), "\n";
+    }
+};
+
+// Recurrence
+$dates = static fn (string $start, string $rule, string $to = '2030-01-01'): string => implode(' ', array_map(
+    static fn (DateTimeImmutable $date): string => $date->format('md'),
+    Recurrence::expand($at($start), $rule, $at($to))
+));
+$same('weekly on two days', '0104 0108 0111 0115', $dates('2027-01-04', 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=4'));
+$same('first Friday of the month', '0101 0205 0305', $dates('2027-01-01', 'FREQ=MONTHLY;BYDAY=1FR;COUNT=3'));
+$same('last Friday of the month', '0129 0226 0326', $dates('2027-01-29', 'FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20270401T000000Z'));
+$same('the 31st skips short months', '0131 0331 0531', $dates('2027-01-31', 'FREQ=MONTHLY;COUNT=3'));
+$same('29 February skips common years', '0229 0229', $dates('2024-02-29', 'FREQ=YEARLY', '2030-01-01'));
+$same('UNTIL includes its day', '0101 0102 0103', $dates('2027-01-01', 'FREQ=DAILY;UNTIL=20270103'));
+$same('unsupported rule gives the first date', '0101', $dates('2027-01-01', 'FREQ=HOURLY;COUNT=5'));
+
+// Feed
+$event = static fn (string ...$lines): string => "BEGIN:VEVENT\r\n" . implode("\r\n", $lines) . "\r\nEND:VEVENT\r\n";
+$ics   = "BEGIN:VCALENDAR\r\nX-WR-CALNAME:Club\\, Namur\r\n"
+    . $event('UID:a', 'DTSTART;TZID=Europe/Brussels:20270319T193000', 'DTEND;TZID=Europe/Brussels:20270319T230000',
+        'RRULE:FREQ=WEEKLY;COUNT=4', 'EXDATE;TZID=Europe/Brussels:20270326T193000', 'SUMMARY:Open eve', ' ning',
+        'BEGIN:VALARM', 'DESCRIPTION:Not this one', 'END:VALARM')
+    . $event('UID:a', 'RECURRENCE-ID;TZID=Europe/Brussels:20270402T193000', 'DTSTART:20270403T120000Z', 'DTEND:20270403T130000Z', 'SUMMARY:Moved')
+    . $event('UID:b', 'DTSTART;VALUE=DATE:20270327', 'DTEND;VALUE=DATE:20270330', 'SUMMARY:Tournament')
+    . $event('UID:c', 'DTSTART;VALUE=DATE:20270327', 'STATUS:CANCELLED', 'SUMMARY:Cancelled')
+    . $event('UID:d', 'DTSTART;TZID=Romance Standard Time:20270320T100000', 'DURATION:PT90M', 'SUMMARY:Lesson')
+    . "END:VCALENDAR\r\n";
+$feed  = new Feed($ics, $tz);
+$list  = array_map(
+    static fn (array $e): string => $e['start']->format('md Hi') . '-' . $e['end']->format('md Hi') . ' ' . $e['summary'] . $e['description'],
+    $feed->between($at('2027-03-01'), $at('2027-05-01'))
+);
+$same('calendar name', 'Club, Namur', $feed->getName());
+$same('events, across a clock change', [
+    '0319 1930-0319 2300 Open evening',
+    '0409 1930-0409 2300 Open evening',
+    '0403 1400-0403 1500 Moved',
+    '0327 0000-0330 0000 Tournament',
+    '0320 1000-0320 1130 Lesson',
+], $list);
+$same('an event that ended at midnight is over', 0, count($feed->between($at('2027-03-30'), $at('2027-04-01'))));
+
+// Month grid
+$grid = new MonthGrid($at('2027-01-01'), 1);
+$same('Monday first', '2026-12-28 2027-02-01', $grid->from->format('Y-m-d') . ' ' . $grid->to->format('Y-m-d'));
+$same('Sunday first', '2026-12-27', (new MonthGrid($at('2027-01-01'), 0))->from->format('Y-m-d'));
+
+$weeks = $grid->weeks([
+    ['start' => $at('2027-01-08'), 'end' => $at('2027-01-13'), 'allDay' => true, 'summary' => 'Long'],
+    ['start' => $at('2027-01-09'), 'end' => $at('2027-01-11'), 'allDay' => true, 'summary' => 'Overlap'],
+    ['start' => $at('2027-01-08 20:00'), 'end' => $at('2027-01-09 01:00'), 'allDay' => false, 'summary' => 'Late'],
+]);
+$same('bar starts', 3, $weeks[1][4]['bars'][0]['span']);
+$same('bar goes on next week', [2, true, false], [$weeks[2][0]['bars'][0]['span'], $weeks[2][0]['bars'][0]['continued'], $weeks[2][0]['bars'][0]['continues']]);
+$same('overlapping bar takes the next row', 1, $weeks[1][5]['bars'][1]['key']);
+$same('late evening stays on its day', [[2], []], [$weeks[1][4]['events'], $weeks[1][5]['events']]);
+
+echo $failures ? "\n$failures failed\n" : "\nAll passed\n";
+exit($failures ? 1 : 0);

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension type="module" client="site" method="upgrade">
+	<name>mod_ical_month</name>
+	<author>Damien André</author>
+	<creationDate>2027-01</creationDate>
+	<copyright>(C) 2027 Damien André</copyright>
+	<license>GNU General Public License version 3 or later; see LICENSE</license>
+	<authorUrl>https://github.com/damienandre</authorUrl>
+	<version>0.1.0</version>
+	<description>MOD_ICAL_MONTH_XML_DESCRIPTION</description>
+	<namespace path="src">DamienAndre\Module\IcalMonth</namespace>
+	<files>
+		<folder module="mod_ical_month">services</folder>
+		<folder>src</folder>
+		<folder>tmpl</folder>
+		<folder>language</folder>
+		<filename>LICENSE</filename>
+	</files>
+	<media folder="media" destination="mod_ical_month">
+		<filename>joomla.asset.json</filename>
+		<folder>css</folder>
+		<folder>js</folder>
+	</media>
+	<config>
+		<fields name="params">
+			<fieldset name="basic">
+				<field name="calendars" type="subform" multiple="true" buttons="add,remove,move"
+					layout="joomla.form.field.subform.repeatable"
+					label="MOD_ICAL_MONTH_CALENDARS" description="MOD_ICAL_MONTH_CALENDARS_DESC">
+					<form>
+						<field name="source" type="text" required="true" filter="string"
+							label="MOD_ICAL_MONTH_SOURCE" description="MOD_ICAL_MONTH_SOURCE_DESC" />
+						<field name="label" type="text" filter="string"
+							label="MOD_ICAL_MONTH_LABEL" description="MOD_ICAL_MONTH_LABEL_DESC" />
+						<field name="color" type="color" default="#2952A3" validate="color"
+							label="MOD_ICAL_MONTH_COLOR" />
+					</form>
+				</field>
+				<field name="show_legend" type="radio" layout="joomla.form.field.radio.switcher" default="1"
+					filter="integer" label="MOD_ICAL_MONTH_SHOW_LEGEND" description="MOD_ICAL_MONTH_SHOW_LEGEND_DESC">
+					<option value="0">JHIDE</option>
+					<option value="1">JSHOW</option>
+				</field>
+				<field name="first_day" type="list" default="1" filter="integer" label="MOD_ICAL_MONTH_FIRST_DAY">
+					<option value="1">MONDAY</option>
+					<option value="0">SUNDAY</option>
+				</field>
+				<field name="months_back" type="number" default="12" min="0" max="240" filter="integer"
+					label="MOD_ICAL_MONTH_MONTHS_BACK" />
+				<field name="months_ahead" type="number" default="18" min="0" max="240" filter="integer"
+					label="MOD_ICAL_MONTH_MONTHS_AHEAD" />
+			</fieldset>
+			<fieldset name="advanced">
+				<field name="layout" type="modulelayout" class="form-select"
+					label="JFIELD_ALT_LAYOUT_LABEL" />
+				<field name="moduleclass_sfx" type="textarea" rows="3" validate="CssIdentifier"
+					label="COM_MODULES_FIELD_MODULECLASS_SFX_LABEL" description="COM_MODULES_FIELD_MODULECLASS_SFX_DESC" />
+				<field name="timezone" type="timezone" default="" label="MOD_ICAL_MONTH_TIMEZONE">
+					<option value="">JGLOBAL_USE_GLOBAL</option>
+				</field>
+				<field name="feed_cache" type="number" default="60" min="5" max="1440" filter="integer"
+					label="MOD_ICAL_MONTH_FEED_CACHE" description="MOD_ICAL_MONTH_FEED_CACHE_DESC" />
+				<!-- The module caches the feeds itself. Joomla must not cache its output, which depends on the month. -->
+				<field name="owncache" type="hidden" default="1" filter="integer" />
+			</fieldset>
+		</fields>
+	</config>
+</extension>
