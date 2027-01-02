@@ -1,5 +1,7 @@
 # iCal Month
 
+![iCal Month: your public calendars, as part of your page](docs/ical-month-logo.png)
+
 A Joomla module that shows public calendars in a month view, as part of the page rather than in an iframe.
 
 - Reads any number of Google calendars or ICS files and shows them together, each in its own colour.
