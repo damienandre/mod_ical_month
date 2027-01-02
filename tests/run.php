@@ -130,57 +130,94 @@ $reply  = static function (string $url, int $timeout) use (&$answer, &$calls, &$
 };
 $store  = static fn (): FeedStore => new FeedStore($cache, $reply, static function (): void {
 }, 3600);
+$get = static fn (string $url): ?string => $store()->getAll([$url])[$url];
 $age = static function (string $url, int $seconds) use ($cache): void {
     $cache->data[md5($url)] = ['expires' => 0, 'fetched' => time() - $seconds] + $cache->data[md5($url)];
 };
 
-$same('the first download', [$old, false], [$store()->get('u'), $shown]);
-$same('a fresh copy is not read again', [$old, ['u']], [$store()->get('u'), $calls]);
+$same('the first download', [$old, false], [$get('u'), $shown]);
+$same('a fresh copy is not read again', [$old, ['u']], [$get('u'), $calls]);
 
 $age('u', 4000);
 $answer = 503;
-$same('no answer: the old copy, also for others', [$old, $old], [$store()->get('u'), $shown]);
+$same('no answer: the old copy, also for others', [$old, $old], [$get('u'), $shown]);
 $calls = [];
-$same('a failure is not asked again at once', [$old, []], [$store()->get('u'), $calls]);
+$same('a failure is not asked again at once', [$old, []], [$get('u'), $calls]);
 
 $age('u', 4000);
 $answer = '<html>';
-$same('a wrong answer: the old copy', $old, $store()->get('u'));
+$same('a wrong answer: the old copy', $old, $get('u'));
 
 $age('u', 4000);
 $answer = $new;
-$same('a new answer after failures', $new, $store()->get('u'));
+$same('a new answer after failures', $new, $get('u'));
 
 $age('u', FeedStore::KEEP - 100);
 $answer = 503;
-$store()->get('u');
+$get('u');
 $age('u', FeedStore::KEEP + 100);
-$same('a copy that is too old is dropped', null, $store()->get('u'));
+$same('a copy that is too old is dropped', null, $get('u'));
 
 foreach ([403, 404, 410] as $status) {
     $cache->data = [];
     $answer      = $old;
-    $store()->get('u');
+    $get('u');
     $age('u', 4000);
     $answer = $status;
-    $same("HTTP $status: the calendar is gone", null, $store()->get('u'));
+    $same("HTTP $status: the calendar is gone", null, $get('u'));
+}
+
+// Each address has its own answer from here: text, or the code of a failure.
+$answers = ['a' => $old, 'b' => $old];
+$calls   = [];
+$reply   = static function (string $url) use (&$answers, &$calls): string {
+    $calls[] = $url;
+
+    return is_string($answers[$url]) ? $answers[$url] : throw new RuntimeException('Failed', $answers[$url]);
+};
+$visit   = static fn (array $urls): array => (new FeedStore($cache, $reply, static function (): void {
+}, 3600))->getAll($urls);
+// Lets time pass, without changing which copy waits longest.
+$later = static function (int $seconds) use ($cache): void {
+    foreach ($cache->data as &$copy) {
+        $copy['expires'] -= $seconds;
+        $copy['fetched'] -= $seconds;
+    }
+};
+
+$cache->data = [];
+$visit(['a', 'b']);
+$later(4000);
+$answers = ['a' => 0, 'b' => $new];
+$calls   = [];
+$same('nobody waits for a second feed', [['a' => $old, 'b' => $old], ['a']], [$visit(['a', 'b']), $calls]);
+$later(4000);
+$same('the feed that was skipped goes first', $new, $visit(['a', 'b'])['b']);
+
+foreach ([0, 28, 404, 503] as $code) {
+    $cache->data = [];
+    $answers     = ['a' => $old, 'b' => $old];
+    $visit(['a', 'b']);
+    $answers['a'] = $code;
+    $behind       = 0;
+    $most         = 0;
+
+    for ($i = 1; $i <= 50; $i++) {
+        $later(4000);
+        $answers['b'] = "BEGIN:VCALENDAR\r\n$i";
+        $behind       = $visit(['a', 'b'])['b'] === $answers['b'] ? 0 : $behind + 1;
+        $most         = max($most, $behind);
+    }
+
+    $same("a feed that keeps failing ($code) does not hold up the next one", $code < 100 ? 1 : 0, $most);
 }
 
 $cache->data = [];
-$answer      = $old;
-array_map($store()->get(...), ['a', 'b']);
-$age('a', 4000);
-$age('b', 4000);
-$answer = 0;
-$calls  = [];
-$same('nobody waits for two failures', [[$old, $old], ['a']], [array_map($store()->get(...), ['a', 'b']), $calls]);
-$same('a feed without a copy is asked for anyway', [null, ['a', 'c']], [(static function (FeedStore $s) use ($age, &$calls): ?string {
-    $age('a', 4000);
-    $calls = [];
-    $s->get('a');
-
-    return $s->get('c');
-})($store()), $calls]);
+$answers     = ['a' => $old];
+$visit(['a']);
+$later(4000);
+$answers = ['a' => 0, 'c' => $new];
+$same('a feed without a copy is asked for anyway', $new, $visit(['a', 'c'])['c']);
 
 $race = new FeedStore($cache, static function () use ($cache, $new): string {
     $cache->store(['ics' => $new, 'fetched' => time(), 'expires' => time() + 3600], md5('r'));
@@ -188,7 +225,7 @@ $race = new FeedStore($cache, static function () use ($cache, $new): string {
     throw new RuntimeException('Failed', 404);
 }, static function (): void {
 }, 3600);
-$same('a failure does not replace the answer of another visitor', [$new, $new], [$race->get('r'), $cache->data[md5('r')]['ics']]);
+$same('a failure does not replace the answer of another visitor', [$new, $new], [$race->getAll(['r'])['r'], $cache->data[md5('r')]['ics']]);
 
 // Month grid
 $grid = new MonthGrid($at('2027-01-01'), 1);

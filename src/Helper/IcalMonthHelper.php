@@ -172,12 +172,13 @@ class IcalMonthHelper
         $calendars  = [];
         $events     = [];
         $incomplete = false;
-        $store      = $this->store(max(5, (int) $params->get('feed_cache', 60)) * 60);
+        $rows       = array_map(static fn (mixed $row): object => (object) $row, array_values((array) $params->get('calendars', [])));
+        $urls       = array_map(static fn (object $row): string => self::url((string) ($row->source ?? '')), $rows);
+        $feeds      = $this->store(max(5, (int) $params->get('feed_cache', 60)) * 60)->getAll(array_filter($urls));
 
-        foreach (array_values((array) $params->get('calendars', [])) as $index => $row) {
-            $row = (object) $row;
-            $url = self::url((string) ($row->source ?? ''));
-            $ics = $url !== '' ? $store->get($url) : null;
+        foreach ($rows as $index => $row) {
+            $url = $urls[$index];
+            $ics = $feeds[$url] ?? null;
 
             if ($ics === null) {
                 $incomplete = true;

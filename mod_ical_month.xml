@@ -6,7 +6,7 @@
 	<copyright>(C) 2027 Damien André</copyright>
 	<license>GNU General Public License version 3 or later; see LICENSE</license>
 	<authorUrl>https://github.com/damienandre</authorUrl>
-	<version>0.1.2</version>
+	<version>0.1.3</version>
 	<description>MOD_ICAL_MONTH_XML_DESCRIPTION</description>
 	<namespace path="src">DamienAndre\Module\IcalMonth</namespace>
 	<files>
