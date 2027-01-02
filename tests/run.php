@@ -95,6 +95,12 @@ $same('a whole day excluded from an event with a time', ['0104', '0106'], $days(
 $same('a long repeated event that began before the period', ['1227'], $days('DTSTART;VALUE=DATE:20201227', 'DTEND;VALUE=DATE:20210106', 'RRULE:FREQ=YEARLY'));
 $same('a byte order mark does not hide the name', 'Marked', (new Feed("\u{FEFF}BEGIN:VCALENDAR\r\nX-WR-CALNAME:Marked\r\nEND:VCALENDAR", $tz))->getName());
 
+$west = new DateTimeZone('America/New_York');
+foreach (['20270106', '20270106T000000Z', '20270107T045959Z'] as $until) {
+    $feed = new Feed("BEGIN:VCALENDAR\r\n" . $event('DTSTART;VALUE=DATE:20270104', "RRULE:FREQ=DAILY;UNTIL=$until"), $west);
+    $same("last day of an all-day series in New York, UNTIL=$until", 3, count($feed->between(new DateTimeImmutable('2027-01-01', $west), new DateTimeImmutable('2027-02-01', $west))));
+}
+
 // Copies of feeds
 $cache = new class () {
     public array $data = [];
@@ -109,32 +115,80 @@ $cache = new class () {
         $this->data[$key] = $value;
     }
 };
-$answer = "BEGIN:VCALENDAR\r\n";
+$old    = "BEGIN:VCALENDAR\r\nOLD";
+$new    = "BEGIN:VCALENDAR\r\nNEW";
+$answer = $old;
 $calls  = [];
-$errors = 0;
-$store  = new FeedStore($cache, static function (string $url, int $timeout) use (&$answer, &$calls, $cache): string {
-    $calls[] = $timeout;
-    // What another visitor finds during the download.
-    $calls[] = $cache->data[md5($url)]['expires'] > time();
+$shown  = null;
+$reply  = static function (string $url, int $timeout) use (&$answer, &$calls, &$shown, $cache): string {
+    $calls[] = $url;
+    // What another visitor finds during the download: text, or false when they have to ask too.
+    $copy  = $cache->data[md5($url)] ?? ['expires' => 0];
+    $shown = $copy['expires'] > time() ? $copy['ics'] : false;
 
-    return $answer ?? throw new RuntimeException('No answer');
-}, static function () use (&$errors): void {
-    $errors++;
-}, 3600);
-$expire = static function () use ($cache): void {
-    $cache->data[md5('u')]['expires'] = 0;
+    return is_string($answer) ? $answer : throw new RuntimeException('Failed', $answer);
 };
-$store->get('u');
-$same('a fresh copy is not read again', ["BEGIN:VCALENDAR\r\n", [8, true]], [$store->get('u'), $calls]);
-$expire();
-$answer = null;
-$calls  = [];
-$same('no answer: the old copy, and a shorter wait', ["BEGIN:VCALENDAR\r\n", [3, true], 1], [$store->get('u'), $calls, $errors]);
-$expire();
+$store  = static fn (): FeedStore => new FeedStore($cache, $reply, static function (): void {
+}, 3600);
+$age = static function (string $url, int $seconds) use ($cache): void {
+    $cache->data[md5($url)] = ['expires' => 0, 'fetched' => time() - $seconds] + $cache->data[md5($url)];
+};
+
+$same('the first download', [$old, false], [$store()->get('u'), $shown]);
+$same('a fresh copy is not read again', [$old, ['u']], [$store()->get('u'), $calls]);
+
+$age('u', 4000);
+$answer = 503;
+$same('no answer: the old copy, also for others', [$old, $old], [$store()->get('u'), $shown]);
+$calls = [];
+$same('a failure is not asked again at once', [$old, []], [$store()->get('u'), $calls]);
+
+$age('u', 4000);
 $answer = '<html>';
-$same('a wrong answer: the old copy', "BEGIN:VCALENDAR\r\n", $store->get('u'));
-$same('a failure is not asked again at once', [3, true, 3, true], [$store->get('u') ? $calls : null][0]);
-$same('no copy at all', null, $store->get('other'));
+$same('a wrong answer: the old copy', $old, $store()->get('u'));
+
+$age('u', 4000);
+$answer = $new;
+$same('a new answer after failures', $new, $store()->get('u'));
+
+$age('u', FeedStore::KEEP - 100);
+$answer = 503;
+$store()->get('u');
+$age('u', FeedStore::KEEP + 100);
+$same('a copy that is too old is dropped', null, $store()->get('u'));
+
+foreach ([403, 404, 410] as $status) {
+    $cache->data = [];
+    $answer      = $old;
+    $store()->get('u');
+    $age('u', 4000);
+    $answer = $status;
+    $same("HTTP $status: the calendar is gone", null, $store()->get('u'));
+}
+
+$cache->data = [];
+$answer      = $old;
+array_map($store()->get(...), ['a', 'b']);
+$age('a', 4000);
+$age('b', 4000);
+$answer = 0;
+$calls  = [];
+$same('nobody waits for two failures', [[$old, $old], ['a']], [array_map($store()->get(...), ['a', 'b']), $calls]);
+$same('a feed without a copy is asked for anyway', [null, ['a', 'c']], [(static function (FeedStore $s) use ($age, &$calls): ?string {
+    $age('a', 4000);
+    $calls = [];
+    $s->get('a');
+
+    return $s->get('c');
+})($store()), $calls]);
+
+$race = new FeedStore($cache, static function () use ($cache, $new): string {
+    $cache->store(['ics' => $new, 'fetched' => time(), 'expires' => time() + 3600], md5('r'));
+
+    throw new RuntimeException('Failed', 404);
+}, static function (): void {
+}, 3600);
+$same('a failure does not replace the answer of another visitor', [$new, $new], [$race->get('r'), $cache->data[md5('r')]['ics']]);
 
 // Month grid
 $grid = new MonthGrid($at('2027-01-01'), 1);

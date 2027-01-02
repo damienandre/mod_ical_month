@@ -23,7 +23,7 @@ To show the module inside an article, type `{loadmoduleid 123}` in the article, 
 ## Good to know
 
 - The module keeps a copy of each calendar for 60 minutes (see *Refresh Interval*). To see a change at once, clear the `mod_ical_month` cache in **System**, **Clear Cache**. Google may take longer to update its own ICS files.
-- If a calendar does not answer, the last copy is shown.
+- If a calendar does not answer, the last copy is shown for up to 30 days. A calendar that was removed or made private disappears at the next refresh.
 - To change the display, make a template override of `mod_ical_month`.
 
 ## Develop

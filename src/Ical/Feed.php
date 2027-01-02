@@ -181,13 +181,20 @@ final class Feed
             }
         }
 
+        $rrule = $props['RRULE'][0][0] ?? '';
+
+        if ($allDay) {
+            // Some programs write the last day as midnight UTC, which is the day before in America.
+            $rrule = preg_replace('/(UNTIL=\d{8})T000000Z?/i', '$1', $rrule);
+        }
+
         $this->events[] = [
             'uid'              => $props['UID'][0][0] ?? '',
             'start'            => $start,
             'allDay'           => $allDay,
             'days'             => $days,
             'seconds'          => $seconds,
-            'rrule'            => $props['RRULE'][0][0] ?? '',
+            'rrule'            => $rrule,
             'rdate'            => $this->dates($props['RDATE'] ?? []),
             'exdate'           => $exdate,
             'recurrenceId'     => $this->dates($props['RECURRENCE-ID'] ?? [])[0] ?? null,

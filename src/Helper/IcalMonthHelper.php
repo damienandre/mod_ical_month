@@ -28,9 +28,6 @@ use Joomla\Registry\Registry;
 
 class IcalMonthHelper
 {
-    /** Minutes to keep the last good copy of a feed, for when the calendar service does not answer. */
-    private const KEEP = 43200;
-
     /**
      * Answers index.php?option=com_ajax&module=ical_month&format=raw with the HTML of one month.
      *
@@ -230,13 +227,13 @@ class IcalMonthHelper
     private function store(int $maxAge): FeedStore
     {
         $cache = Factory::getContainer()->get(CacheControllerFactoryInterface::class)
-            ->createCacheController('output', ['defaultgroup' => 'mod_ical_month', 'lifetime' => self::KEEP, 'caching' => true]);
+            ->createCacheController('output', ['defaultgroup' => 'mod_ical_month', 'lifetime' => intdiv(FeedStore::KEEP, 60), 'caching' => true]);
 
         $download = static function (string $url, int $timeout): string {
             $response = (new HttpFactory())->getHttp(['follow_location' => true])->get($url, [], $timeout);
 
             if ($response->getStatusCode() !== 200) {
-                throw new \RuntimeException('HTTP ' . $response->getStatusCode());
+                throw new \RuntimeException('HTTP ' . $response->getStatusCode(), $response->getStatusCode());
             }
 
             return (string) $response->getBody();
