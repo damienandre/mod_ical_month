@@ -30,10 +30,11 @@ final class Recurrence
      * @param   \DateTimeImmutable  $start  First occurrence, in the time zone of the event
      * @param   string              $rule   RRULE value
      * @param   \DateTimeImmutable  $to     Occurrences starting at or after this moment are left out
+     * @param   ?\DateTimeImmutable $from   Occurrences before this moment may be left out, to save time
      *
      * @return  \DateTimeImmutable[]
      */
-    public static function expand(\DateTimeImmutable $start, string $rule, \DateTimeImmutable $to): array
+    public static function expand(\DateTimeImmutable $start, string $rule, \DateTimeImmutable $to, ?\DateTimeImmutable $from = null): array
     {
         $parts = [];
 
@@ -44,20 +45,27 @@ final class Recurrence
             }
         }
 
-        $freq = $parts['FREQ'] ?? '';
+        $freq  = $parts['FREQ'] ?? '';
+        $until = isset($parts['UNTIL']) ? self::until($parts['UNTIL'], $start) : null;
 
-        if (array_diff(array_keys($parts), self::SUPPORTED) || !\in_array($freq, ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'], true)) {
+        if (
+            array_diff(array_keys($parts), self::SUPPORTED)
+            || !\in_array($freq, ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'], true)
+            || (isset($parts['UNTIL']) && !$until)
+        ) {
             return $start < $to ? [$start] : [];
         }
 
         $interval = max(1, (int) ($parts['INTERVAL'] ?? 1));
         $count    = isset($parts['COUNT']) ? (int) $parts['COUNT'] : PHP_INT_MAX;
-        $until    = isset($parts['UNTIL']) ? self::until($parts['UNTIL'], $start) : null;
         $setPos   = self::numbers($parts['BYSETPOS'] ?? '');
         $result   = [];
         $found    = 0;
 
-        for ($i = 0; $i < self::MAX_PERIODS; $i++) {
+        // A rule with COUNT has to be followed from its first date.
+        $skip     = $from && $from > $start && !isset($parts['COUNT']) ? self::periodsBefore($freq, $start, $from, $interval) : 0;
+
+        for ($i = $skip; $i < $skip + self::MAX_PERIODS; $i++) {
             [$periodStart, $days] = self::period($freq, $start, $i * $interval, $parts);
 
             if ($periodStart >= $to || ($until && $periodStart > $until)) {
@@ -96,6 +104,20 @@ final class Recurrence
         }
 
         return $result;
+    }
+
+    /** Counts the periods that certainly end before a moment. */
+    private static function periodsBefore(string $freq, \DateTimeImmutable $start, \DateTimeImmutable $from, int $interval): int
+    {
+        $years = (int) $from->format('Y') - (int) $start->format('Y');
+        $units = match ($freq) {
+            'DAILY'   => $start->diff($from)->days,
+            'WEEKLY'  => intdiv($start->diff($from)->days, 7),
+            'MONTHLY' => $years * 12 + (int) $from->format('n') - (int) $start->format('n'),
+            default   => $years,
+        };
+
+        return max(0, intdiv($units - 2, $interval));
     }
 
     /**
@@ -195,18 +217,20 @@ final class Recurrence
         return $days;
     }
 
-    /** A date without a time includes that whole day. */
+    /** A date without a time includes that whole day. Gives null for a value that is not a date. */
     private static function until(string $value, \DateTimeImmutable $start): ?\DateTimeImmutable
     {
         if (!preg_match('/^(\d{8})(?:T(\d{6})(Z?))?$/', $value, $m)) {
             return null;
         }
 
-        if (!isset($m[2])) {
-            return new \DateTimeImmutable($m[1] . 'T235959', $start->getTimezone());
-        }
+        $zone = ($m[3] ?? '') === 'Z' ? new \DateTimeZone('UTC') : $start->getTimezone();
 
-        return new \DateTimeImmutable($m[1] . 'T' . $m[2], $m[3] === 'Z' ? new \DateTimeZone('UTC') : $start->getTimezone());
+        try {
+            return new \DateTimeImmutable($m[1] . 'T' . ($m[2] ?? '235959'), $zone);
+        } catch (\Exception) {
+            return null;
+        }
     }
 
     /** @return int[] */

@@ -1,10 +1,10 @@
 {
   "$schema": "https://developer.joomla.org/schemas/json-schema/web_assets.json",
   "name": "mod_ical_month",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "GPL-3.0-or-later",
   "assets": [
-    { "name": "mod_ical_month", "type": "style", "uri": "mod_ical_month/ical-month.css", "version": "0.1.0" },
-    { "name": "mod_ical_month", "type": "script", "uri": "mod_ical_month/ical-month.js", "version": "0.1.0", "attributes": { "defer": true } }
+    { "name": "mod_ical_month", "type": "style", "uri": "mod_ical_month/ical-month.css", "version": "0.1.1" },
+    { "name": "mod_ical_month", "type": "script", "uri": "mod_ical_month/ical-month.js", "version": "0.1.1", "attributes": { "defer": true } }
   ]
 }

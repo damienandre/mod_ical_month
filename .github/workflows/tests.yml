@@ -16,3 +16,11 @@ jobs:
       - run: >
           docker run --rm -v "$PWD:/app:ro" -w /app php:${{ matrix.php }}-cli sh -ec
           'find services src tmpl -name "*.php" -print0 | xargs -0 -n1 php -l; php tests/run.php'
+  joomla:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        joomla: ['5', '6']
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker run --rm -v "$PWD:/app:ro" joomla:${{ matrix.joomla }}-apache php /app/tests/joomla.php /usr/src/joomla

@@ -6,6 +6,15 @@
  * Without this script, the month links still work and every calendar is shown.
  */
 (() => {
+  // The server reads the month as year=2027&month=1.
+  const withMonth = (address, link) => {
+    const url = new URL(address, window.location.href);
+    const [year, month] = link.dataset.month.split('-');
+    url.searchParams.set('year', year);
+    url.searchParams.set('month', Number(month));
+    return url.href;
+  };
+
   const setup = (root) => {
     const hidden = new Set();
     let request = null;
@@ -26,9 +35,7 @@
       });
       // The links that came with a new month lead to the address it was fetched from.
       root.querySelectorAll('a[data-month]').forEach((link) => {
-        const url = new URL(window.location.href);
-        url.searchParams.set('calmonth', link.dataset.month);
-        link.href = url.href;
+        link.href = withMonth(window.location.href, link);
       });
       applyFilter();
     };
@@ -37,12 +44,10 @@
       request?.abort();
       request = new AbortController();
       const { signal } = request;
-      const url = new URL(root.dataset.url, window.location.href);
-      url.searchParams.set('calmonth', link.dataset.month);
       root.setAttribute('aria-busy', 'true');
 
       try {
-        const response = await fetch(url, { signal });
+        const response = await fetch(withMonth(root.dataset.url, link), { signal });
         const html = new DOMParser().parseFromString(await response.text(), 'text/html');
         const fresh = html.getElementById(root.id);
 

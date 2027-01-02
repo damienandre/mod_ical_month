@@ -28,7 +28,7 @@ To show the module inside an article, type `{loadmoduleid 123}` in the article, 
 
 ## Develop
 
-`php tests/run.php` checks the calendar code without Joomla.
+`php tests/run.php` checks the calendar code without Joomla. `php tests/joomla.php /path/to/joomla` checks the code that uses Joomla's classes.
 
 ## License
 

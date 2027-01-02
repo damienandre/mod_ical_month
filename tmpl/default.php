@@ -31,7 +31,7 @@ $wa = $app->getDocument()->getWebAssetManager();
 $wa->getRegistry()->addExtensionRegistryFile('mod_ical_month');
 $wa->useStyle('mod_ical_month')->useScript('mod_ical_month');
 
-$e      = static fn (string $text): string => htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+$e      = static fn (string $text): string => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $id     = 'ical-month-' . $module->id;
 $time   = Text::_('MOD_ICAL_MONTH_TIME_FORMAT');
 $style  = static fn (array $event): string => '--im-color:' . $calendars[$event['calendar']]['color']

@@ -9,12 +9,14 @@
 
 use DamienAndre\Module\IcalMonth\Site\Calendar\MonthGrid;
 use DamienAndre\Module\IcalMonth\Site\Ical\Feed;
+use DamienAndre\Module\IcalMonth\Site\Ical\FeedStore;
 use DamienAndre\Module\IcalMonth\Site\Ical\Recurrence;
 
 define('_JEXEC', 1);
 
 require __DIR__ . '/../src/Ical/Recurrence.php';
 require __DIR__ . '/../src/Ical/Feed.php';
+require __DIR__ . '/../src/Ical/FeedStore.php';
 require __DIR__ . '/../src/Calendar/MonthGrid.php';
 
 $tz       = new DateTimeZone('Europe/Brussels');
@@ -43,6 +45,19 @@ $same('the 31st skips short months', '0131 0331 0531', $dates('2027-01-31', 'FRE
 $same('29 February skips common years', '0229 0229', $dates('2024-02-29', 'FREQ=YEARLY', '2030-01-01'));
 $same('UNTIL includes its day', '0101 0102 0103', $dates('2027-01-01', 'FREQ=DAILY;UNTIL=20270103'));
 $same('unsupported rule gives the first date', '0101', $dates('2027-01-01', 'FREQ=HOURLY;COUNT=5'));
+$same('invalid UNTIL gives the first date', '0101 | 0101', $dates('2027-01-01', 'FREQ=DAILY;UNTIL=20271399') . ' | ' . $dates('2027-01-01', 'FREQ=DAILY;UNTIL=soon'));
+
+$rules = [
+    'FREQ=DAILY;INTERVAL=3', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,SU;WKST=SU', 'FREQ=MONTHLY;INTERVAL=5;BYDAY=-1FR',
+    'FREQ=MONTHLY;BYMONTHDAY=31', 'FREQ=YEARLY;INTERVAL=3', 'FREQ=DAILY;COUNT=900', 'FREQ=WEEKLY;UNTIL=20270210',
+];
+
+foreach ($rules as $rule) {
+    $from = $at('2027-02-01');
+    $late = static fn (array $list): array => array_values(array_filter($list, static fn (DateTimeImmutable $date): bool => $date >= $from));
+    $all  = Recurrence::expand($at('2024-01-31 19:30'), $rule, $at('2031-01-01'));
+    $same("skipping ahead keeps the dates: $rule", true, $late($all) == $late(Recurrence::expand($at('2024-01-31 19:30'), $rule, $at('2031-01-01'), $from)));
+}
 
 // Feed
 $event = static fn (string ...$lines): string => "BEGIN:VEVENT\r\n" . implode("\r\n", $lines) . "\r\nEND:VEVENT\r\n";
@@ -69,6 +84,57 @@ $same('events, across a clock change', [
     '0320 1000-0320 1130 Lesson',
 ], $list);
 $same('an event that ended at midnight is over', 0, count($feed->between($at('2027-03-30'), $at('2027-04-01'))));
+
+$days = static fn (string ...$lines): array => array_map(
+    static fn (array $e): string => $e['start']->format('md'),
+    (new Feed("\u{FEFF}BEGIN:VCALENDAR\r\nX-WR-CALNAME:Marked\r\n" . $event(...$lines), $tz))->between($at('2027-01-01'), $at('2027-02-01'))
+);
+$same('a whole day excluded from an event with a time', ['0104', '0106'], $days(
+    'DTSTART;TZID=Europe/Brussels:20270104T100000', 'RRULE:FREQ=DAILY;COUNT=3', 'EXDATE;VALUE=DATE:20270105'
+));
+$same('a long repeated event that began before the period', ['1227'], $days('DTSTART;VALUE=DATE:20201227', 'DTEND;VALUE=DATE:20210106', 'RRULE:FREQ=YEARLY'));
+$same('a byte order mark does not hide the name', 'Marked', (new Feed("\u{FEFF}BEGIN:VCALENDAR\r\nX-WR-CALNAME:Marked\r\nEND:VCALENDAR", $tz))->getName());
+
+// Copies of feeds
+$cache = new class () {
+    public array $data = [];
+
+    public function get(string $key): mixed
+    {
+        return $this->data[$key] ?? false;
+    }
+
+    public function store(mixed $value, string $key): void
+    {
+        $this->data[$key] = $value;
+    }
+};
+$answer = "BEGIN:VCALENDAR\r\n";
+$calls  = [];
+$errors = 0;
+$store  = new FeedStore($cache, static function (string $url, int $timeout) use (&$answer, &$calls, $cache): string {
+    $calls[] = $timeout;
+    // What another visitor finds during the download.
+    $calls[] = $cache->data[md5($url)]['expires'] > time();
+
+    return $answer ?? throw new RuntimeException('No answer');
+}, static function () use (&$errors): void {
+    $errors++;
+}, 3600);
+$expire = static function () use ($cache): void {
+    $cache->data[md5('u')]['expires'] = 0;
+};
+$store->get('u');
+$same('a fresh copy is not read again', ["BEGIN:VCALENDAR\r\n", [8, true]], [$store->get('u'), $calls]);
+$expire();
+$answer = null;
+$calls  = [];
+$same('no answer: the old copy, and a shorter wait', ["BEGIN:VCALENDAR\r\n", [3, true], 1], [$store->get('u'), $calls, $errors]);
+$expire();
+$answer = '<html>';
+$same('a wrong answer: the old copy', "BEGIN:VCALENDAR\r\n", $store->get('u'));
+$same('a failure is not asked again at once', [3, true, 3, true], [$store->get('u') ? $calls : null][0]);
+$same('no copy at all', null, $store->get('other'));
 
 // Month grid
 $grid = new MonthGrid($at('2027-01-01'), 1);

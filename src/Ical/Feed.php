@@ -45,7 +45,7 @@ final class Feed
 
         foreach ($this->events as $event) {
             if ($event['recurrenceId']) {
-                $replaced[$event['uid']][$this->key($event['recurrenceId'], $event['recurrenceIsDate'])] = true;
+                $replaced[$event['uid']][self::key($event['recurrenceId'], $event['recurrenceIsDate'])] = true;
             }
         }
 
@@ -58,20 +58,24 @@ final class Feed
 
             $starts = [$event['start']];
 
+            // An occurrence that starts before the period can still reach into it.
+            $early  = $from->modify('-' . ($event['allDay'] ? $event['days'] : intdiv($event['seconds'], 86400) + 1) . ' days');
+
             if (!$event['recurrenceId'] && ($event['rrule'] !== '' || $event['rdate'])) {
-                $starts = $event['rrule'] !== '' ? Recurrence::expand($event['start'], $event['rrule'], $to) : $starts;
+                $starts = $event['rrule'] !== '' ? Recurrence::expand($event['start'], $event['rrule'], $to, $early) : $starts;
                 $starts = array_merge($starts, $event['rdate']);
                 $skip   = $replaced[$event['uid']] ?? [];
                 $unique = [];
 
-                foreach ($event['exdate'] as $date) {
-                    $skip[$this->key($date, $event['allDay'])] = true;
+                foreach ($event['exdate'] as [$date, $isDate]) {
+                    $skip[self::key($date, $isDate || $event['allDay'])] = true;
                 }
 
                 foreach ($starts as $start) {
-                    $key = $this->key($start, $event['allDay']);
+                    $key = self::key($start, $event['allDay']);
 
-                    if (!isset($skip[$key])) {
+                    // Some programs exclude a whole day, also for an event with a time.
+                    if (!isset($skip[$key]) && !isset($skip[self::key($start, true)])) {
                         $unique[$key] = $start;
                     }
                 }
@@ -103,15 +107,16 @@ final class Feed
         return $result;
     }
 
-    private function key(\DateTimeImmutable $date, bool $isDate): string
+    private static function key(\DateTimeImmutable $date, bool $isDate): string
     {
-        return $isDate ? $date->format('Ymd') : (string) $date->getTimestamp();
+        return $isDate ? 'day ' . $date->format('Ymd') : (string) $date->getTimestamp();
     }
 
     private function parse(string $ics): void
     {
         // A long line continues on the next one, after a space or a tab.
-        $lines = preg_split('/\r\n|\n|\r/', preg_replace('/(?:\r\n|\n|\r)[ \t]/', '', $ics));
+        $ics   = preg_replace('/^\xEF\xBB\xBF|(?:\r\n|\n|\r)[ \t]/', '', $ics);
+        $lines = preg_split('/\r\n|\n|\r/', $ics);
         $stack = [];
         $props = [];
 
@@ -166,6 +171,16 @@ final class Feed
             $seconds = max(0, $end->getTimestamp() - $start->getTimestamp());
         }
 
+        $exdate = [];
+
+        foreach ($props['EXDATE'] ?? [] as [$list, $tzid]) {
+            foreach (explode(',', $list) as $value) {
+                foreach ($this->dates([[$value, $tzid]]) as $date) {
+                    $exdate[] = [$date, self::isDate($value)];
+                }
+            }
+        }
+
         $this->events[] = [
             'uid'              => $props['UID'][0][0] ?? '',
             'start'            => $start,
@@ -174,7 +189,7 @@ final class Feed
             'seconds'          => $seconds,
             'rrule'            => $props['RRULE'][0][0] ?? '',
             'rdate'            => $this->dates($props['RDATE'] ?? []),
-            'exdate'           => $this->dates($props['EXDATE'] ?? []),
+            'exdate'           => $exdate,
             'recurrenceId'     => $this->dates($props['RECURRENCE-ID'] ?? [])[0] ?? null,
             'recurrenceIsDate' => self::isDate($props['RECURRENCE-ID'][0][0] ?? ''),
             'cancelled'        => strtoupper(trim($props['STATUS'][0][0] ?? '')) === 'CANCELLED',

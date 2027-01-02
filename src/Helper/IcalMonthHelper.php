@@ -12,6 +12,7 @@ namespace DamienAndre\Module\IcalMonth\Site\Helper;
 
 use DamienAndre\Module\IcalMonth\Site\Calendar\MonthGrid;
 use DamienAndre\Module\IcalMonth\Site\Ical\Feed;
+use DamienAndre\Module\IcalMonth\Site\Ical\FeedStore;
 use Joomla\CMS\Application\CMSApplicationInterface;
 use Joomla\CMS\Cache\CacheControllerFactoryInterface;
 use Joomla\CMS\Date\Date;
@@ -27,14 +28,8 @@ use Joomla\Registry\Registry;
 
 class IcalMonthHelper
 {
-    /** Name of the month in the URL, as 2027-01. */
-    public const MONTH = 'calmonth';
-
     /** Minutes to keep the last good copy of a feed, for when the calendar service does not answer. */
     private const KEEP = 43200;
-
-    /** Seconds to wait before asking again after a failure. */
-    private const RETRY = 300;
 
     /**
      * Answers index.php?option=com_ajax&module=ical_month&format=raw with the HTML of one month.
@@ -65,9 +60,7 @@ class IcalMonthHelper
         $current  = $today->modify('first day of this month');
         $earliest = $current->modify('-' . max(0, (int) $params->get('months_back', 12)) . ' months');
         $latest   = $current->modify('+' . max(0, (int) $params->get('months_ahead', 18)) . ' months');
-        $asked    = $app->getInput()->getString(self::MONTH, '');
-        $month    = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $asked) ? new \DateTimeImmutable($asked . '-01', $timezone) : $current;
-        $month    = min(max($month, $earliest), $latest);
+        $month    = min(max($this->askedMonth($app, $timezone) ?? $current, $earliest), $latest);
         $grid     = new MonthGrid($month, (int) $params->get('first_day', 1));
 
         [$calendars, $events, $incomplete] = $this->load($params, $timezone, $grid);
@@ -91,6 +84,25 @@ class IcalMonthHelper
                 false
             ),
         ];
+    }
+
+    /**
+     * Reads the month from the URL, as year=2027&month=1.
+     *
+     * com_content keeps a cached copy of an article for each value of these two parameters. With a
+     * name of our own, it would show the month that was cached first.
+     */
+    private function askedMonth(CMSApplicationInterface $app, \DateTimeZone $timezone): ?\DateTimeImmutable
+    {
+        $year  = $app->getInput()->getInt('year');
+        $month = $app->getInput()->getInt('month');
+
+        // A list in the URL, such as year[]=2027, gives an array.
+        if (!\is_int($year) || !\is_int($month) || $year < 1 || $year > 9999 || $month < 1 || $month > 12) {
+            return null;
+        }
+
+        return new \DateTimeImmutable(sprintf('%04d-%02d-01', $year, $month), $timezone);
     }
 
     /** Formats a date with the month and day names of the site language. */
@@ -126,7 +138,9 @@ class IcalMonthHelper
     /** Makes a description safe to show. Google sends either plain text or simple HTML. */
     public static function description(string $text): string
     {
-        if (preg_match('/<\/?[a-z][^>]*>/i', $text)) {
+        if (preg_match('~</?(?:a|b|br|em|i|li|ol|p|span|strong|u|ul)(?:\s[^>]*)?/?>~i', $text)) {
+            // Keep addresses such as <ann@example.org>, which the filter would take for a tag.
+            $text   = preg_replace('~<([^\s<>"\'=]+(?:@|://)[^\s<>"\']*)>~', '&lt;$1&gt;', $text);
             $filter = InputFilter::getInstance(
                 ['a', 'b', 'br', 'em', 'i', 'li', 'ol', 'p', 'span', 'strong', 'u', 'ul'],
                 ['href'],
@@ -137,7 +151,7 @@ class IcalMonthHelper
             return nl2br($filter->clean($text, 'html'));
         }
 
-        $html = htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+        $html = htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $html = preg_replace('~\bhttps?://(?:(?!&quot;|&#039;|&lt;|&gt;)[^\s])+(?<![.,;:!?)])~i', '<a href="$0">$0</a>', $html);
 
         return nl2br($html);
@@ -161,26 +175,36 @@ class IcalMonthHelper
         $calendars  = [];
         $events     = [];
         $incomplete = false;
+        $store      = $this->store(max(5, (int) $params->get('feed_cache', 60)) * 60);
 
         foreach (array_values((array) $params->get('calendars', [])) as $index => $row) {
             $row = (object) $row;
             $url = self::url((string) ($row->source ?? ''));
-            $ics = $url !== '' ? $this->fetch($url, max(5, (int) $params->get('feed_cache', 60)) * 60) : null;
+            $ics = $url !== '' ? $store->get($url) : null;
 
             if ($ics === null) {
                 $incomplete = true;
                 continue;
             }
 
-            $feed  = new Feed($ics, $timezone);
+            // One calendar that cannot be read must not hide the others.
+            try {
+                $feed  = new Feed($ics, $timezone);
+                $found = $feed->between($grid->from, $grid->to);
+            } catch (\Throwable $e) {
+                self::log($url, $e);
+                $incomplete = true;
+                continue;
+            }
+
             $color = (string) ($row->color ?? '');
 
             $calendars[$index] = [
-                'name'  => trim((string) ($row->label ?? '')) ?: $feed->getName(),
+                'name'  => trim((string) ($row->label ?? '')) ?: $feed->getName() ?: Text::_('MOD_ICAL_MONTH_UNNAMED'),
                 'color' => preg_match('/^#[0-9a-f]{6}$/i', $color) ? $color : '#2952A3',
             ];
 
-            foreach ($feed->between($grid->from, $grid->to) as $event) {
+            foreach ($found as $event) {
                 $events[] = $event + ['calendar' => $index];
             }
         }
@@ -189,7 +213,7 @@ class IcalMonthHelper
     }
 
     /** Accepts the address of an ICS file or the ID of a public Google calendar. */
-    private static function url(string $source): string
+    public static function url(string $source): string
     {
         $source = trim($source);
 
@@ -202,45 +226,35 @@ class IcalMonthHelper
             : '';
     }
 
-    /**
-     * Gets a feed from the cache, or from its address once the copy is older than $maxAge seconds.
-     */
-    private function fetch(string $url, int $maxAge): ?string
+    /** Keeps the feeds in Joomla's cache, which must work even when the site's own cache is switched off. */
+    private function store(int $maxAge): FeedStore
     {
-        // The cache must work even when the site's own cache is switched off.
         $cache = Factory::getContainer()->get(CacheControllerFactoryInterface::class)
             ->createCacheController('output', ['defaultgroup' => 'mod_ical_month', 'lifetime' => self::KEEP, 'caching' => true]);
-        $key   = md5($url);
-        $copy  = $cache->get($key);
-        $copy  = \is_array($copy) ? $copy : ['ics' => null, 'expires' => 0];
 
-        if ($copy['expires'] > time()) {
-            return $copy['ics'];
-        }
+        $download = static function (string $url, int $timeout): string {
+            $response = (new HttpFactory())->getHttp(['follow_location' => true])->get($url, [], $timeout);
 
-        try {
-            $response = (new HttpFactory())->getHttp(['follow_location' => true])->get($url, [], 8);
-            $ics      = (string) $response->getBody();
-
-            if ($response->getStatusCode() !== 200 || !str_contains($ics, 'BEGIN:VCALENDAR')) {
-                throw new \RuntimeException('HTTP ' . $response->getStatusCode() . ', or not an ICS file');
+            if ($response->getStatusCode() !== 200) {
+                throw new \RuntimeException('HTTP ' . $response->getStatusCode());
             }
 
-            $copy = ['ics' => $ics, 'expires' => time() + $maxAge];
-        } catch (\Exception $e) {
-            Log::add('Cannot read ' . $url . ': ' . $e->getMessage(), Log::WARNING, 'mod_ical_month');
-            $copy['expires'] = time() + self::RETRY;
-        }
+            return (string) $response->getBody();
+        };
 
-        $cache->store($copy, $key);
+        return new FeedStore($cache, $download, self::log(...), $maxAge);
+    }
 
-        return $copy['ics'];
+    private static function log(string $url, \Throwable $error): void
+    {
+        Log::add('Cannot read ' . $url . ': ' . $error->getMessage(), Log::WARNING, 'mod_ical_month');
     }
 
     private function link(\DateTimeImmutable $month): string
     {
         $uri = clone Uri::getInstance();
-        $uri->setVar(self::MONTH, $month->format('Y-m'));
+        $uri->setVar('year', $month->format('Y'));
+        $uri->setVar('month', $month->format('n'));
 
         return $uri->toString(['path', 'query']);
     }
